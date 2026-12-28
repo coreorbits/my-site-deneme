@@ -1,0 +1,87 @@
+name: build
+# Bu depo herkese açıktır. Kural: düz metin veri ne dosyaya, ne günlüğe, ne de commit'e girer.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: build
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # Üçüncü taraf paketleri çalıştıran tarayıcı ayrı bir kullanıcıdır: anahtarı, depoyu ve site dosyalarını göremez.
+      - name: setup
+        run: |
+          sudo useradd --system --create-home --home-dir /srv/tara worker
+          sudo mkdir -p /srv/kod && sudo cp -r app requirements.txt /srv/kod/ && sudo chmod -R a+rX,go-w /srv/kod
+          sudo chmod 750 /srv/tara && chmod 700 "$GITHUB_WORKSPACE"
+          sudo -u worker env -i PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" HOME=/srv/tara sh -c 'cd /srv/tara && mkdir -p is/state is/out && python -m venv v && v/bin/pip install -q --require-hashes --only-binary :all: -r /srv/kod/requirements.txt'
+          python -m venv "$RUNNER_TEMP/kasa" && "$RUNNER_TEMP/kasa/bin/pip" install -q --require-hashes --only-binary :all: -r requirements-vault.txt
+      - name: check
+        run: |
+          if sudo -u worker test -r "$GITHUB_WORKSPACE/site/app.js" || sudo -u worker test -w /srv/kod/app/vault.py || sudo -u worker sudo -n true 2>/dev/null; then echo "yalıtım çalışmıyor"; exit 1; fi
+      - name: restore
+        run: |
+          code=0; git ls-remote --exit-code --heads origin state >/dev/null 2>&1 || code=$?
+          if [ "$code" = 0 ]; then
+            git fetch -q --depth 1 origin state && mkdir -p state && git archive FETCH_HEAD | tar -x -C state && test -s state/state.bin
+          elif [ "$code" != 2 ] || [ -e store/store.bin ]; then
+            echo "önceki kopya alınamadı, durduruldu"; exit 1
+          fi
+      - name: open
+        env:
+          SITE_KEY: ${{ secrets.SITE_KEY }}
+        run: |
+          "$RUNNER_TEMP/kasa/bin/python" -m app.vault unlock state/state.bin "$RUNNER_TEMP/durum.gz"
+          if [ -e "$RUNNER_TEMP/durum.gz" ]; then sudo install -o worker -m 600 "$RUNNER_TEMP/durum.gz" /srv/tara/is/state/state.json.gz; rm "$RUNNER_TEMP/durum.gz"; fi
+      - name: run
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          PAGE_URL: ${{ vars.PAGE_URL }}
+        run: |
+          code=0
+          sudo -u worker env -i PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" HOME=/srv/tara NTFY_TOPIC="$NTFY_TOPIC" PAGE_URL="$PAGE_URL" sh -c 'cd /srv/kod && /srv/tara/v/bin/python -m app.run --private --state /srv/tara/is/state --out /srv/tara/is/out > /srv/tara/is/gunluk 2>&1' || code=$?
+          # günlük herkese açık: yalnız önceden bilinen iletiler geçer
+          sudo grep -E "^(tamam|durdu: [A-Za-z]+, [a-z_]+\.py:[0-9]+)$" /srv/tara/is/gunluk || echo "tamamlanamadı"
+          sudo pkill -KILL -u worker || true
+          test "$code" = 0
+          sudo cp -r /srv/tara/is "$RUNNER_TEMP/is" && sudo chown -R "$(id -u)" "$RUNNER_TEMP/is"
+      - name: close
+        env:
+          SITE_KEY: ${{ secrets.SITE_KEY }}
+        run: '"$RUNNER_TEMP/kasa/bin/python" -m app.vault lock "$RUNNER_TEMP/is" site/data/data.bin state/state.bin store/store.bin'
+      - name: verify
+        run: |
+          test "$(find site/data store -type f | sort | tr '\n' ' ')" = "site/data/data.bin store/store.bin "
+          test -z "$(git status --porcelain -- site app)"
+          for f in store/store.bin site/data/data.bin state/state.bin; do test "$(head -c 3 "$f")" = RR1; done
+      - name: save
+        run: |
+          git config user.name "bot" && git config user.email "bot@users.noreply.github.com"
+          cp state/state.bin "state/yedek-$(date -u +%u).bin"  # son 7 günün yedeği
+          tmp=$(mktemp -d) && cp state/*.bin "$tmp"/
+          # 'state' dalı tek commit tutar, depo büyümez
+          git worktree add -q --detach "$tmp/wt" && cd "$tmp/wt" && git checkout -q --orphan state-new && git rm -rfq . && cp "$tmp"/*.bin . && git add ./*.bin && git commit -qm "update" && git push -qf origin HEAD:state
+      - name: keep
+        run: |
+          git add store/store.bin
+          if ! git diff --cached --quiet; then git commit -qm "update" && git pull -q --rebase && git push -q; fi
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
