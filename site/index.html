@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f6f7f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)">
+<title>Giriş</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form id="lock" class="wrap lock" hidden>
+  <h1>Giriş</h1>
+  <input type="text" name="username" value="my-site-deneme" autocomplete="username" hidden>
+  <label for="key">Şifre</label>
+  <input id="key" type="password" autocomplete="current-password" autocapitalize="characters" autocorrect="off" spellcheck="false" required aria-describedby="lock-msg">
+  <label class="check"><input id="keep" type="checkbox"> Bu cihazda açık kalsın</label>
+  <p id="lock-msg" class="lock-msg" role="alert"></p>
+  <button id="unlock" class="btn main" type="submit">Gir</button>
+</form>
+<div id="app"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<script src="app.js" defer></script>
+</body>
+</html>

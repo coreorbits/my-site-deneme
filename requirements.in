@@ -1,0 +1,4 @@
+numpy>=2.0
+feedparser>=6.0.11
+pypdf>=5.0
+certifi
